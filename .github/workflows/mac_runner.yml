@@ -125,14 +125,24 @@ jobs:
         if: ${{ inputs.clone_padaku && inputs.build_padaku }}
         env:
           PADAKU_BRANCH: ${{ inputs.padaku_branch || 'master' }}
+          RELEASE_BUILD: ${{ inputs.release_build }}
         run: |
-          if [ "${{ inputs.release_build }}" = "true" ]; then
+          if [ "$RELEASE_BUILD" = "true" ]; then
             echo "📦 Running RELEASE build (bundled JS, no Metro)..."
-            nohup bash -c "cd padaku && yarn install && yarn ios --configuration Release" > /tmp/build.log 2>&1 &
+            IOS_ARGS="--configuration Release"
           else
             echo "🔧 Running DEBUG build (Metro on port 8085)..."
-            nohup bash -c "cd padaku && yarn install && yarn ios --port 8085" > /tmp/build.log 2>&1 &
+            IOS_ARGS="--port 8085"
           fi
+          nohup bash -c '
+            set -e
+            cd padaku
+            yarn install
+            npx expo prebuild --platform ios
+            # Strip Apple Sign-In entitlement for unsigned Simulator builds (prevents Expo CLI keychain signing error)
+            find ios -maxdepth 2 -name "*.entitlements" -exec plutil -remove com.apple.developer.applesignin {} \; 2>/dev/null || true
+            yarn ios '"$IOS_ARGS"'
+          ' > /tmp/build.log 2>&1 &
           echo "🔨 Background build started on branch '${PADAKU_BRANCH}'. Monitor with: tail -f /tmp/build.log"
 
       - name: Start ttyd and Expose Tunnel
