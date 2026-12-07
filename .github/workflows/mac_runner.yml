@@ -140,7 +140,8 @@ jobs:
             yarn install
             npx expo prebuild --platform ios
             # Strip Apple Sign-In entitlement for unsigned Simulator builds (prevents Expo CLI keychain signing error)
-            find ios -maxdepth 2 -name "*.entitlements" -exec plutil -remove com.apple.developer.applesignin {} \; 2>/dev/null || true
+            # Use PlistBuddy (colon path separator) because plutil splits keypaths on dots.
+            find ios -maxdepth 2 -name "*.entitlements" -print -exec /usr/libexec/PlistBuddy -c "Delete :com.apple.developer.applesignin" {} \; || true
             yarn ios '"$IOS_ARGS"'
           ' > /tmp/build.log 2>&1 &
           echo "🔨 Background build started on branch '${PADAKU_BRANCH}'. Monitor with: tail -f /tmp/build.log"
