@@ -288,10 +288,13 @@ if candidates:
 
   echo ""
   echo "🔍 Verifying embedded entitlements on $(basename "$APP_PATH"):"
-  if codesign -d --entitlements :- "$APP_PATH" 2>/dev/null | grep -q "com.apple.developer.applesignin"; then
+  SIM_XCENT="$(find "$DERIVED_DATA_PATH/Build/Intermediates.noindex" -name "*-Simulated.xcent" -print -quit 2>/dev/null || true)"
+  if [ -n "$SIM_XCENT" ] && grep -q "com.apple.developer.applesignin" "$SIM_XCENT"; then
+    echo "✅ Simulator binary includes com.apple.developer.applesignin ($(basename "$SIM_XCENT"))!"
+  elif codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null | grep -q "com.apple.developer.applesignin"; then
     echo "✅ Signed binary includes com.apple.developer.applesignin!"
   else
-    echo "⚠️ Warning: com.apple.developer.applesignin was NOT detected in codesign output."
+    echo "⚠️ Warning: com.apple.developer.applesignin was NOT detected in entitlements."
   fi
 
   # Clean up temporary staged key immediately after signing finishes
