@@ -75,7 +75,7 @@ jobs:
           echo "$HOME/.maestro/bin" >> $GITHUB_PATH
           
           # Setup global 'cap' and 'sz.sh' commands from scripts/
-          chmod +x scripts/cap.sh scripts/sz.sh
+          chmod +x scripts/*.sh
           sudo cp scripts/cap.sh /usr/local/bin/cap
           sudo cp scripts/sz.sh /usr/local/bin/sz.sh
           sudo cp scripts/sz.sh /usr/local/bin/dl
