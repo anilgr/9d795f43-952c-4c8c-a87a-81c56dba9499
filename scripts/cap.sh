@@ -30,6 +30,65 @@ for arg in "$@"; do
   esac
 done
 
+extract_json_url() {
+  local json="$1"
+  local path="$2"
+  local key="${path##*.}"
+  local val=""
+
+  if command -v jq >/dev/null 2>&1; then
+    val=$(printf '%s' "$json" | jq -r "$path // empty" 2>/dev/null || true)
+  fi
+  if [ -z "$val" ] && command -v python3 >/dev/null 2>&1; then
+    val=$(printf '%s' "$json" | python3 -c "
+import json, sys
+try:
+    obj = json.load(sys.stdin)
+    for k in sys.argv[1].lstrip('.').split('.'):
+        obj = obj[k]
+    if isinstance(obj, str):
+        print(obj)
+except Exception:
+    pass
+" "$path" 2>/dev/null || true)
+  fi
+  if [ -z "$val" ]; then
+    val=$(printf '%s' "$json" | sed -nE "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"([^\"]+)\".*/\1/p" | sed 's|\\/|/|g' | head -n 1 || true)
+  fi
+  printf '%s' "$val"
+}
+
+upload_file() {
+  local target="$1"
+  local resp=""
+  local url=""
+
+  # 1. Primary: tmpfiles.org
+  resp=$(curl -fsS --max-time 60 -F "file=@$target" https://tmpfiles.org/api/v1/upload 2>/dev/null || true)
+  url=$(extract_json_url "$resp" ".data.url")
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  # 2. Fallback: gofile.io
+  resp=$(curl -fsS --max-time 60 -F "file=@$target" https://upload.gofile.io/uploadfile 2>/dev/null || true)
+  url=$(extract_json_url "$resp" ".data.downloadPage")
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  # 3. Last resort: temp.sh (strictly verify https:// response)
+  url=$(curl -fsS --max-time 60 -F "file=@$target" https://temp.sh/upload 2>/dev/null | tr -d '\r\n' || true)
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  return 1
+}
+
 echo "📸 Capturing iOS simulator screenshot to $file..."
 
 # 1. Verify a booted simulator exists
@@ -69,15 +128,14 @@ filesize=$(du -h "$file" | cut -f1)
 echo "✅ Screenshot captured ($file, $filesize)."
 echo "🚀 Generating instant web preview URL..."
 
-# Upload to temp.sh for instant browser viewing (bypasses browser WebSocket download blocks)
-preview_url=$(curl -s -F "file=@$file" https://temp.sh/upload || true)
+preview_url=$(upload_file "$file" || true)
 
 echo "=========================================================="
 if [ -n "$preview_url" ]; then
   echo "🔗 VIEW SCREENSHOT HERE:"
   echo "$preview_url"
 else
-  echo "⚠️ Cloud upload failed. File saved locally at: $file"
+  echo "⚠️ Cloud upload failed across all providers. File saved locally at: $file"
 fi
 echo "=========================================================="
 

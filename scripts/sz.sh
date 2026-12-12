@@ -43,21 +43,79 @@ if [ ! -f "$FILE" ]; then
   exit 1
 fi
 
+extract_json_url() {
+  local json="$1"
+  local path="$2"
+  local key="${path##*.}"
+  local val=""
+
+  if command -v jq >/dev/null 2>&1; then
+    val=$(printf '%s' "$json" | jq -r "$path // empty" 2>/dev/null || true)
+  fi
+  if [ -z "$val" ] && command -v python3 >/dev/null 2>&1; then
+    val=$(printf '%s' "$json" | python3 -c "
+import json, sys
+try:
+    obj = json.load(sys.stdin)
+    for k in sys.argv[1].lstrip('.').split('.'):
+        obj = obj[k]
+    if isinstance(obj, str):
+        print(obj)
+except Exception:
+    pass
+" "$path" 2>/dev/null || true)
+  fi
+  if [ -z "$val" ]; then
+    val=$(printf '%s' "$json" | sed -nE "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"([^\"]+)\".*/\1/p" | sed 's|\\/|/|g' | head -n 1 || true)
+  fi
+  printf '%s' "$val"
+}
+
+upload_file() {
+  local target="$1"
+  local resp=""
+  local url=""
+
+  # 1. Primary: tmpfiles.org (fast, up to 100 MB, 60-min auto-expiry)
+  resp=$(curl -fsS --max-time 180 -F "file=@$target" https://tmpfiles.org/api/v1/upload 2>/dev/null || true)
+  url=$(extract_json_url "$resp" ".data.url")
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  # 2. Fallback: gofile.io (handles large APKs >100 MB cleanly)
+  resp=$(curl -fsS --max-time 300 -F "file=@$target" https://upload.gofile.io/uploadfile 2>/dev/null || true)
+  url=$(extract_json_url "$resp" ".data.downloadPage")
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  # 3. Last resort: temp.sh (strictly verify https:// response)
+  url=$(curl -fsS --max-time 180 -F "file=@$target" https://temp.sh/upload 2>/dev/null | tr -d '\r\n' || true)
+  if [[ "$url" == https://* ]]; then
+    printf '%s' "$url"
+    return 0
+  fi
+
+  return 1
+}
+
 filesize=$(du -h "$FILE" | cut -f1)
 filename=$(basename "$FILE")
 
 echo "📦 Preparing: $filename ($filesize)..."
 echo "🚀 Generating secure web download link..."
 
-# Upload to temp.sh for fast, direct download link (bypasses browser WebSocket download blocks)
-download_url=$(curl -s -F "file=@$FILE" https://temp.sh/upload || true)
+download_url=$(upload_file "$FILE" || true)
 
 echo "=========================================================="
 if [ -n "$download_url" ]; then
   echo "📥 DOWNLOAD LINK:"
   echo "$download_url"
 else
-  echo "⚠️ Cloud upload failed. File remains locally at: $FILE"
+  echo "⚠️ Cloud upload failed across all providers. File remains locally at: $FILE"
 fi
 echo "=========================================================="
 
